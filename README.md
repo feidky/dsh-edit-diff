@@ -355,6 +355,10 @@ if (intended.tool === "str_replace_editor") return null;   // 该工具一律不
 id（`id: "@deepseek-ai/dsh-client-ui-deliverables"`）+ 更低的 priority 来遮蔽它。list 渲染**不经过
 选举**、没有 `matched`，所以卡片自己按 owner 的 `(turn, seq)` 认领一次
 （`claim = matched ?? selectChangedFiles(owner)`），没改动就整卡返回 `null`——同一份 options 在两条线上都成立。
+两条线的差别在「返回 null 之后」：chain 会在选举里继续往下试（内置卡接手），list 里遮蔽是**绝对的**——
+本条目只要还是该格 head，被遮蔽的内置卡就永远不会被重新考虑，于是没改动的轮次这一格是空的
+（官方那张「本轮代码差异」卡在本插件注册期间不再出现）。想让两张卡并存，把 `TURN_TAIL_CELL_ID` 换成
+自己的 id 即可——list 会按 `order` 把两个格子都画出来。
 
 **为什么是 `-100` 而不是遮蔽内置行用的 `-1`**（2026-09-21 踩过，卡片整晚没出现过）：0.1 的 chain 槽**不去重**，
 链按 priority 升序试，第一个非 null 的赢，**同优先级按注册先后**（`Array.prototype.sort` 稳定，

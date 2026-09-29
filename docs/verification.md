@@ -93,6 +93,10 @@ requires options.id')`，而本插件按 chain 写的那份 options **没有 `id
 - 但 list **渲染不经过选举**：没有 `matched`，`select` 根本不会被调用。卡片因此自己认领
   （`claim = matched ?? selectChangedFiles({ turn, seq })`），且**没改动时必须返回 `null`**——否则每一轮
   都会多出一张空卡（chain 里这件事是 `select` 免费做的）。
+- **返回 `null` 不会交还给内置卡**：渲染器的 list 分支（`dsh-client-ui-renderer/lib/client.js:1178-1196`）
+  先用 `entriesOfSlot` 取每个格子的 head（同 `id` 只留优先级最低的那条，被遮蔽的条目已被丢掉），再按
+  `order` 全部画出来——head 渲染 `null` 就是这一格空着，没有回退。所以 0.2 上官方那张轮末卡在本插件
+  注册期间**不会出现**（包括没改动的轮次）。想两张并存就换一个自己的 `id`，list 会把两个格子都画出来。
 - 只读复现法：`node D:\Projects\probe-turn-tail.mjs`（用真实 `SlotCore`；先注册 `root`，并在其 children 里声明
   `conversation.chat.turnTail`，否则报 `slot "…" is not declared`）。旧形态 → `requires options.id` 且 head
   只剩 `(官方)`；新形态 → raw entries 两条、head 只剩本插件。
@@ -148,7 +152,7 @@ requires options.id')`，而本插件按 chain 写的那份 options **没有 `id
 | B10 | 右键改动卡里的某一行 | 出菜单：「在资源管理器中打开」（本机桌面可用时才有这一行）、「复制文件路径」、「复制文件夹路径」；后两项剪贴板拿到的是**绝对路径**（文件 / 所在文件夹） |
 | B11 | 点「在资源管理器中打开」 | 资源管理器里选中该文件；**点不动时那一行下方必须出现原因**（不能没反应） |
 | B12 | 右键**工具行**（对话里「编辑 · xxx.md」/「写入 · …」那一行） | 出**同一套**菜单（reveal 通道可用时才有第一项）、提示行落在**该行下方**，两项复制拿到的仍是绝对路径 |
-| B5 | 跑一轮**不改任何文件** | 不出现本卡（0.1 由 `select` 让给链上的下一个占用者；0.2 卡片自己返回 `null`，同一格的内置「交付文件」卡顶上来） |
+| B5 | 跑一轮**不改任何文件** | 不出现本卡（0.1 由 `select` 让给链上的下一个占用者；0.2 里遮蔽是绝对的，卡片返回 `null` 只让这一格**空着**，被遮蔽的内置卡不会顶上来——见「0.2 把轮末槽从 chain 改成了 list」） |
 | B6 | 一轮里只有 PTC 子调用改文件（顶层只有 `run_code`） | 卡里也要列出这些文件（靠 `parentCallId` 回溯到该轮） |
 | B7 | 在长会话里**向上滚动**加载更早的历史，看旧轮次的卡 | 旧轮次的卡里，PTC 子调用改的文件也在（框架的 prepend 先 `match` 整页再 `update`） |
 
