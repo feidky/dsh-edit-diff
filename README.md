@@ -65,7 +65,7 @@ DSH 客户端插件：文件变更工具的卡片上显示 `+N -M` 分色统计�
 
 ### 系统要求
 
-- **DSH**：开发与实测环境是 DSH Desktop 自带 harness `0.2.0-rc.1`（`@deepseek-ai/dsh-client-ui-primitives` 同版本）；0.1 线在 `0.1.5-rc.2` 上开发，宿主路由的注册另在 CLI harness `0.1.1` 上验过。两条线的客户端 API 差异只在图标的**导出名**：0.1 的 `IconEditOutline16` / `IconChevronRightOutline14` 在 0.2 里叫 `IconEditOutlineRegular` / `IconChevronRightOutlineRegular`（`…Artwork` / `…Regular` / `…Medium` 收同一个 `size` 属性），`lib/client.js` 两个名字都试，所以同一个 bundle 两条线都能跑。更低的版本没测：若那个版本没有 `uiConversation.events` 与 `conversation.chat.turnTail` 槽位，插件会安静降级成「只接管工具行、不出轮末卡」（`lib/client.js` 里就是这么分支的）。
+- **DSH**：开发与实测环境是 DSH Desktop 自带 harness `0.2.0-rc.1`（`@deepseek-ai/dsh-client-ui-primitives` 同版本）；0.1 线在 `0.1.5-rc.2` 上开发，宿主路由的注册另在 CLI harness `0.1.1` 上验过。两条线的客户端 API 差异只在图标的**导出名**：0.1 的 `IconEditOutline16` / `IconChevronRightOutline14` 在 0.2 里叫 `IconEditOutlineRegular` / `IconChevronRightOutlineRegular`（`…Artwork` / `…Regular` / `…Medium` 收同一个 `size` 属性），`lib/client.js` 两个名字都试，所以同一个 bundle 两条线都能跑。更低的版本没测：若那个版本没有 `uiConversation.events` 与 `conversation.chat.turnTail` 槽位，插件会安静降级成「只接管工具行、不出轮末卡」（`lib/client.js` 里就是这么分支的）。该槽 0.1 是 chain、0.2 是 list，插件同时给出 `id`（list 的格子）与 `select`（chain 的选举），所以两条线都注册得上。
 - **DSH 0.2 的插件版本门禁**：0.2 起，宿主启动时会拿 `peerDependencies` 里的 `@deepseek-ai/dsh*` 范围逐 bundle 比对引擎版本，不满足的 bundle **静默跳过**——插件装上了、`dsh.profile.bundles` 里也有，但一行日志都不打（只有 `dsh plugin` CLI 路径会往 stderr 打 `skipping profile bundle …`）。本插件的 `peerDependencies` 因此显式列出已验证的版本带；若装在范围外的 harness 上，先在插件页或 CLI 为**精确版本**开豁免，否则不会加载：`dsh plugin allow-version dsh-edit-diff@<插件版本> --dsh-version <harness 版本> --accept-risk`。
 - **Node**：安装由 `dsh plugin add`（内部 pnpm）完成；跑本仓测试需要 Node ≥ 18 与 React 18（`npm install` 会装，也可用 DSH 自带那份，见「验证」）。
 - **平台**：「在资源管理器中打开」在 Windows 11 实测（`explorer.exe /n,/select,…`）；macOS 走 `open -R`、Linux 走 `xdg-open <目录>`——代码在，但**未在真机验证**。
@@ -349,21 +349,30 @@ if (intended.tool === "str_replace_editor") return null;   // 该工具一律不
 截图由一次性 harness 产出，不入库。
 ## 轮末改动卡
 
-在 `conversation.chat.turnTail`（chain 槽）以 `priority: -100` 注册，并且**只在本轮真的改过文件时接管**——
-`select` 返回 null 就把槽位让给链上的下一个占用者（内置的「交付文件」卡）。
+在 `conversation.chat.turnTail` 以 `priority: -100` 注册，并且**只在本轮真的改过文件时接管**。
+该槽在 **0.1 是 chain**：`select` 返回 null 就把槽位让给链上的下一个占用者（内置的「交付文件」卡）；
+在 **0.2 是 list**：格子按 `id` 分（必填），同格只画优先级最低的那条，条目因此借内置那张卡的格子
+id（`id: "@deepseek-ai/dsh-client-ui-deliverables"`）+ 更低的 priority 来遮蔽它。list 渲染**不经过
+选举**、没有 `matched`，所以卡片自己按 owner 的 `(turn, seq)` 认领一次
+（`claim = matched ?? selectChangedFiles(owner)`），没改动就整卡返回 `null`——同一份 options 在两条线上都成立。
 
-**为什么是 `-100` 而不是遮蔽内置行用的 `-1`**（2026-09-21 踩过，卡片整晚没出现过）：chain 槽**不去重**，
+**为什么是 `-100` 而不是遮蔽内置行用的 `-1`**（2026-09-21 踩过，卡片整晚没出现过）：0.1 的 chain 槽**不去重**，
 链按 priority 升序试，第一个非 null 的赢，**同优先级按注册先后**（`Array.prototype.sort` 稳定，
 `entriesOfSlot` 对 chain 原样返回该数组）。第三方插件 `dsh-better-sidebar` 0.19.1 也在同一个 `-1` 上
 注册同一条链，它的 select 只要「这一轮有产物文件」就认领——正好是本卡要接管的那批轮次；谁先被 loader
 挂载谁赢，于是本卡时有时无。比遮蔽惯例低一个数量级，选举就不依赖加载顺序了。注册后还会订阅该槽，
 **一旦出现不高于本插件优先级的邻居就 `console.warn` 点名**——输掉选举的症状和「这一轮没改文件」
 在屏幕上一模一样，不能靠肉眼发现。
+0.2 把它换成了 list：同一条 `id` 就是一个格子，格子内只画优先级最低的那条（同 priority 再看 `order`），
+所以 `-100` 在这里照旧先于内置卡的 `0`——**但缺 `id` 的注册会被框架当场拒绝**
+（`list slot "conversation.chat.turnTail" requires options.id`，只落客户端 console，屏幕上什么都不显示：
+2026-09-29 的「轮末卡又不见了」就是它，见 `docs/verification.md`）。
 
 **渲染抛异常也不再把卡丢掉**：两个槽位的组件都包了一层插件**自己的** error boundary
 （`CardBoundary` + `guarded()`）。槽注册表自己处理渲染异常的方式是丢掉这张卡——keyed 槽
-（`tool.call.toolview`）把 entry **退位**，那一行静默变回内置样式；chain 槽（轮末卡）不退位，
-留一个洞。两种都看不出原因，和「没装这个插件」「这一轮没改文件」在屏幕上一模一样。自带的 boundary
+（`tool.call.toolview`）把 entry **退位**，那一行静默变回内置样式；0.2 的轮末槽是 list，抛异常同样
+让那一格**退位**——格子空出来，被遮蔽的内置卡反而顶上来。两种都看不出原因，和「没装这个插件」
+「这一轮没改文件」在屏幕上一模一样。自带的 boundary
 改成**保住这一行**：显示「差异卡渲染失败」+「重试」（重试给子树换一个 key 重挂，而不是复用抛过异常的树），
 并 `console.error` 点名是哪张卡、抛了什么。React 只把 render / lifecycle 的异常送到 boundary——
 事件处理器与 rejected promise 仍要自己负责，而那正是从前把行带下去的那个面。
@@ -488,9 +497,12 @@ if (intended.tool === "str_replace_editor") return null;   // 该工具一律不
   running 的 `argsRaw` 在 block 顶层，settled 的在 `block.call.argsRaw`；**PTC 子调用块没有 `meta`**。
 - **差异数据**：settled 结果的 `block.meta.diffs` 是应用后的 hunk（`{ path, oldText, newText }`，
   纯新增 `oldText: null`，主机侧用 `structuredPatch` 的 `context: 3`）；取不到才从参数推导。
-- **轮末槽**：`conversation.chat.turnTail` 是 chain 槽（`kind: "chain"`, `scope: "session"`），
-  `select(owner)` 的返回值就是组件的 `matched`，返回 `null` 表示让位给下一个注册者；
-  owner 是 `{ turn, seq, openFile }`，`turn.data` 是本轮的发布数据表。
+- **轮末槽**：`conversation.chat.turnTail` —— 0.1 是 chain（`{ kind: "chain", scope: "session" }`）：
+  `select(owner)` 的返回值就是组件的 `matched`，返回 `null` 表示让位给下一个注册者。0.2 是 list
+  （`{ kind: "list", scope: "session" }`）：格子按 `id` 分、`id` 必填，同格只画优先级最低的那条，
+  **渲染不经过选举、也没有 `matched`**——卡片因此自己调 `selectChangedFiles({ turn, seq })` 认领
+  （`claim = matched ?? selectChangedFiles(owner)`），没改动时整卡返回 `null`。
+  owner 两条线都是 `{ turn, seq, openFile }`，`turn.data` 是本轮的发布数据表。
 - **插件自己的 host 路由**：`ctx.effect(() => ctx.webServer.register({ kind: "exact" | "prefix", path, handler }))`，
   `handler` 就是 Node 的 `(req, res)`（自己 `writeHead` / `end`）；host 半身要 `inject: ["webServer"]`，
   受信判断读 `ctx.get("webRuntime").trustedHosts`（回环或声明过的权威 + 非跨站 + Origin 与 Host 一致——
@@ -513,7 +525,8 @@ if (intended.tool === "str_replace_editor") return null;   // 该工具一律不
   `{ args: { request: { path, action? } } }`——`action: "reveal"` 是「在文件管理器中显示」，缺省是按
   默认应用打开；只有 loopback 页面 + 能力为真才可用（`connection.isLoopback`）。第三方插件
   `dsh-context` 用的就是这一对端点。
-- **会话 workspace**：session 作用域槽位（`conversation.chat.turnTail` 声明为 `{ kind: "chain", scope: "session" }`）
+- **会话 workspace**：session 作用域槽位（`conversation.chat.turnTail` 在 0.1 声明为
+  `{ kind: "chain", scope: "session" }`、在 0.2 是 `{ kind: "list", scope: "session" }`，两条都是 session 作用域）
   的 `inject` 工厂会收到 `sessionId`（`dsh-client-ui-cordis` 用同一套）；`ctx.sessions.list` 是
   `{ getSnapshot, subscribe }` 源，快照形如 `{ byId: { [id]: { cwd } }, current }`。工具行拿到的 `cwd` /
   `home` 是框架注进 props 的，轮末槽没有，所以轮末卡自己从 `sessions` 取。

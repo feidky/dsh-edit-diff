@@ -1,6 +1,6 @@
 {
 	"name": "dsh-edit-diff",
-	"version": "0.7.0",
+	"version": "0.7.1",
 	"description": "Redraws line-level diffs on DeepSeek Harness file-mutation tool cards (dedup + inline emphasis), covers run_code (PTC) sub-calls and str_replace_editor, adds a per-turn changed-files card, and reveals any of those paths in the OS file manager through the plugin's own host route.",
 	"keywords": [
 		"deepseek-harness",

@@ -395,12 +395,16 @@ assert.deepEqual(slotsCalls.slice(0, 4).map(([, options]) => options.key), [
 ]);
 for (const [, options] of slotsCalls.slice(0, 4)) assert.equal(options.priority, -1, "tool rows shadow the built-in rows");
 const tailOptions = slotsCalls[4][1];
-// 轮末槽是**链**：链按优先级升序选举，同优先级按注册先后。第三方插件
-// （dsh-better-sidebar 0.19.1 就是）同样用 -1 遮蔽内置行，靠注册顺序赢过它等于靠运气，
-// 所以轮末条目必须严格排在 -1 之下。
+// 轮末条目必须严格排在 -1 之下：0.1 的链按优先级升序选举、同优先级按注册先后，第三方插件
+// （dsh-better-sidebar 0.19.1 就是）同样用 -1 遮蔽内置行，靠注册顺序赢过它等于靠运气；
+// 0.2 的 list 里同一格（`id`）只画优先级最低的那条，-100 一样要低过内置那条的 0。
 assert.equal(tailOptions.priority, -100, "the turn tail sorts strictly below the -1 shadowing convention");
 assert.ok(tailOptions.priority < -1, "a lower rank than any -1 shadower, so load order cannot decide the election");
 assert.equal(typeof tailOptions.select, "function", "the turn tail is claimed by select");
+// 0.2 把 conversation.chat.turnTail 声明成 list（格子按 `id` 分），缺 id 的注册会被框架
+// 直接拒绝：`list slot "conversation.chat.turnTail" requires options.id`（用真实 SlotCore 验过）。
+// 借用内置那张卡的格子 id + 更低的优先级，就在 list 里遮蔽它——与 0.1 链选举下它落选同效。
+assert.equal(tailOptions.id, "@deepseek-ai/dsh-client-ui-deliverables", "the turn tail registers into the built-in card's list cell");
 assert.equal(definitions.length, 1, "one conversation definition is registered");
 const definition = definitions[0];
 assert.equal(definition.kind, "edit-diff");
@@ -491,6 +495,38 @@ assert.equal(tailOptions.select({ turn: { data: turnData }, seq: 14 }).changed.l
 assert.equal(tailOptions.select({ turn: { data: { get: () => void 0 } }, seq: 11 }), null, "a turn without changes declines");
 
 const turnLocale = { getSnapshot: () => ({ active: "en-US" }), subscribe: () => () => {} };
+
+/*
+ * list 语义（0.2）：条目在渲染时**不经过选举**，ownerProps 直接进来，没有 matched。
+ * 所以卡片必须自己按 (turn, seq) 认领一次，没改动时自己返回 null——list 槽没有 select
+ * 帮忙把它挡在门外，否则每一轮都会多出一张空卡。
+ */
+const listOwner = { turn: { data: turnData }, seq: 14 };
+const listHtml = render(moduleExports.TurnDiffCard({
+	turn: listOwner.turn,
+	seq: listOwner.seq,
+	openFile: () => {},
+	locale: turnLocale
+}));
+assert.notEqual(listHtml, "null", "list 槽里卡片按 ownerProps 自己认领本轮的改动");
+assert.equal(listHtml, render(moduleExports.TurnDiffCard({
+	matched: tailOptions.select(listOwner),
+	openFile: () => {},
+	locale: turnLocale
+})), "自认领与链选举给的结果渲染成同一张卡（两条线共用 selectChangedFiles）");
+assert.equal(render(moduleExports.TurnDiffCard({
+	turn: { data: { get: () => void 0 } },
+	seq: 11,
+	openFile: () => {},
+	locale: turnLocale
+})), "null", "没有改动的轮次：卡片自己拒绝，不占一格空卡");
+assert.equal(render(moduleExports.TurnDiffCard({
+	turn: void 0,
+	seq: 3,
+	openFile: () => {},
+	locale: turnLocale
+})), "null", "畸形 owner 也只返回 null，不抛异常");
+
 const turnHtml = render(moduleExports.TurnDiffCard({
 	matched: { changed: published.value.changed },
 	openFile: () => {},
@@ -1569,8 +1605,9 @@ assert.match(plainHtml, /"className":"dsh-edit-diff-mark","children":"OLD"/, "it
 
 // ── 私有 crash boundary（2026-09-22）────────────────────────────────────────
 // 渲染抛异常时，槽注册表自己会处理，而它的两种行为都把卡丢掉：keyed 槽（工具行）把 entry
-// **退位**，那一行静默变回内置样式；chain 槽（轮末卡）不退位，留一个洞。两种都看不出原因，
-// 和「没装这个插件」「这一轮没改文件」在屏幕上一模一样。所以插件自带一层 boundary。
+// **退位**，那一行静默变回内置样式；0.2 的轮末槽是 list，抛异常同样让那一格退位——格子空出来，
+// 于是被遮蔽的内置 deliverables 卡顶上来。两种都看不出原因，和「没装这个插件」「这一轮没改
+// 文件」在屏幕上一模一样。所以插件自带一层 boundary。
 // 注意：guarded / CardBoundary 必须从 moduleExports.__internals 直接取——测试用的
 // `internals` 包装会把返回值 JSON 化，而 React 元素过一趟 JSON 就把 `type` 丢了。
 const rawInternals = moduleExports.__internals;

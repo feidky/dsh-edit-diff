@@ -72,7 +72,11 @@ reveal route unregistered, and the client's POST comes back as **405** from the 
   `IconChevronRightOutline14` on 0.1 are `IconEditOutlineRegular` / `IconChevronRightOutlineRegular` on 0.2
   (the `…Artwork` / `…Regular` / `…Medium` family all take the same `size` prop), and `lib/client.js`
   resolves both. On a harness without `uiConversation.events` and the `conversation.chat.turnTail` slot the
-  plugin degrades quietly to taking over the tool rows only.
+  plugin degrades quietly to taking over the tool rows only. That slot is a **chain** on 0.1 but a **list** on
+  0.2: list cells are keyed by a required `id` and only the lowest priority inside a cell is drawn, with no
+  election at render time. The entry carries both `id` and `select`, so it registers either way — on 0.2 it
+  borrows the built-in card's cell id and claims the turn itself from the owner props
+  (`matched ?? selectChangedFiles({ turn, seq })`), returning `null` for a turn with no changes.
 - **DSH 0.2 gates plugin bundles by `peerDependencies`**: a bundle whose `@deepseek-ai/dsh*` ranges do not
   accept the running engine is skipped **silently** at profile load — installed, still listed in
   `dsh.profile.bundles`, loaded by nobody. On an untested harness grant an exemption for the exact version

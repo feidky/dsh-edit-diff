@@ -78,7 +78,26 @@ markdown 整个不做分词（`PLAIN_LANGS`）；`yaml`/`toml`/`ini` 只做词�
 本插件因此把轮末条目降到 `-100`（严格低于遮蔽内置行用的 `-1`），并在注册后订阅该槽，
 **一旦出现不高于本插件优先级的邻居就 `console.warn` 点名**。
 反过来，keyed 槽（`tool.call.toolview`）同 key 同 priority 会被注册表当场拒绝（"already has an entry
-for key …"），撞了会报错，不会静默——**能静默输掉的只有 chain**。
+for key …"），撞了会报错，不会静默——0.1 上**能静默输掉的只有 chain**。
+
+**0.2 把轮末槽从 chain 改成了 list**（2026-09-29 的真因：用户反馈「轮末卡片点击后跑到侧栏、审查/打开/右键全没了」）：
+`dsh-client-ui-chat` 的 `turn-tail` 节点把子槽声明为 `"conversation.chat.turnTail": { kind: "list",
+scope: "session" }`。list 的注册校验是 `if (options.id === void 0) throw new Error('list slot "…"
+requires options.id')`，而本插件按 chain 写的那份 options **没有 `id`**（只有 `select` / `priority` / `registrant`）
+→ `ctx.slots.register` 当场抛错，**这个条目在 0.2 上从来没有注册成功过**。槽里剩下的唯一 occupant 就是
+内置 deliverables 卡（它带 `id`），于是屏幕上看到的是它：点一下进右侧「变更审阅」页，逐文件的「审查」「打开」
+与右键菜单全没有。抛错只落**客户端 console**（宿主日志里一行都没有，别去 `logs/host/` 里找）。
+- 修法：条目同时给 `id: "@deepseek-ai/dsh-client-ui-deliverables"`（借内置卡的格子）与 `select`（chain 选举），
+  priority 仍是 `-100`。list 里同一条 `id` 只画优先级最低的那条，于是内置卡被遮蔽；同一份 options 在 0.1 的
+  chain 上也能注册，选举语义不变。
+- 但 list **渲染不经过选举**：没有 `matched`，`select` 根本不会被调用。卡片因此自己认领
+  （`claim = matched ?? selectChangedFiles({ turn, seq })`），且**没改动时必须返回 `null`**——否则每一轮
+  都会多出一张空卡（chain 里这件事是 `select` 免费做的）。
+- 只读复现法：`node D:\Projects\probe-turn-tail.mjs`（用真实 `SlotCore`；先注册 `root`，并在其 children 里声明
+  `conversation.chat.turnTail`，否则报 `slot "…" is not declared`）。旧形态 → `requires options.id` 且 head
+  只剩 `(官方)`；新形态 → raw entries 两条、head 只剩本插件。
+- 教训：**槽的 `kind` 是框架方的实现细节，会随版本变**（chain → list），`select` / `priority` 的语义随之失效；
+  跨版本注册要同时满足两种校验（`id` + `select`），渲染路径也要两条都写（`matched` 与自认领）。
 
 ## 要过的清单
 
@@ -129,7 +148,7 @@ for key …"），撞了会报错，不会静默——**能静默输掉的只有
 | B10 | 右键改动卡里的某一行 | 出菜单：「在资源管理器中打开」（本机桌面可用时才有这一行）、「复制文件路径」、「复制文件夹路径」；后两项剪贴板拿到的是**绝对路径**（文件 / 所在文件夹） |
 | B11 | 点「在资源管理器中打开」 | 资源管理器里选中该文件；**点不动时那一行下方必须出现原因**（不能没反应） |
 | B12 | 右键**工具行**（对话里「编辑 · xxx.md」/「写入 · …」那一行） | 出**同一套**菜单（reveal 通道可用时才有第一项）、提示行落在**该行下方**，两项复制拿到的仍是绝对路径 |
-| B5 | 跑一轮**不改任何文件** | 不出现本卡，`select` 让给链上的下一个占用者（没装第三方时就是内置「交付文件」卡） |
+| B5 | 跑一轮**不改任何文件** | 不出现本卡（0.1 由 `select` 让给链上的下一个占用者；0.2 卡片自己返回 `null`，同一格的内置「交付文件」卡顶上来） |
 | B6 | 一轮里只有 PTC 子调用改文件（顶层只有 `run_code`） | 卡里也要列出这些文件（靠 `parentCallId` 回溯到该轮） |
 | B7 | 在长会话里**向上滚动**加载更早的历史，看旧轮次的卡 | 旧轮次的卡里，PTC 子调用改的文件也在（框架的 prepend 先 `match` 整页再 `update`） |
 
@@ -152,11 +171,14 @@ C1 曾经是唯一的漏网点：轮末改动卡的 `buildLocationData` 在会�
    `dsh --profile <profile> --dump-config | grep -A2 "id: edit-diff"`；
    `cd $DSH_HOME/profiles/<profile> && node -e "console.log(require.resolve('dsh-edit-diff/client'))"`。
    两者都对，就基本是「没重启」。
-2. **A 全过、B 完全不出卡** → **先排除链上被别人截胡**：看 Console 有没有
-   `[dsh-edit-diff] 轮末链上有不高于本插件的占用者：…` 那句（有 = 邻居优先级 ≤ `-100`，本卡必输），
+2. **A 全过、B 完全不出卡** → **先看 Console 有没有注册被拒**（0.2 专属）：出现
+   `list slot "conversation.chat.turnTail" requires options.id` 就是条目压根没注册上（缺 `id`，
+   见上面「0.2 把轮末槽从 chain 改成了 list」）。没有这句，再**排除链上被别人截胡**：看 Console 有没有
+   `[dsh-edit-diff] 轮末卡这一格上有不高于本插件的占用者：…` 那句（有 = 邻居优先级 ≤ `-100`，本卡必输），
    并留意轮末是不是**别人的卡**（一排文件名 chip / 别的样式，而不是内置「本次产出」）——那说明槽位、
    累积器、`select`、组件全都正常，输的是**选举**。chain 槽同优先级按注册先后，改加载顺序赢不了，
-   只能降自己的 priority（见上面「链式槽的选举 ≠ keyed 槽的去重」）。
+   只能降自己的 priority（0.2 的 list 同一格按 priority 升序取第一条，同理；见上面「链式槽的选举 ≠
+   keyed 槽的去重」）。
    排除之后，再分清「没接管」还是「没数据」：把 `lib/client.js` 里的
    `selectChangedFiles` 临时改成无条件 `return { changed: [] }`，重启看是否出现空卡。
    出空卡 = 接管没问题、是累积器没攒到数据；仍不出卡 = 注册/让位环节有问题。
@@ -340,9 +362,11 @@ del 标记: 「这个号可能不是文件里的真行号」。区分 | 靠字�
 
 ## 未闭合（3 项）
 
-- **0.2 线的 live 渲染**（2026-09-29 新增）：图标改名与 `peerDependencies` 放宽之后，需要在 `0.2.0-rc.1`
-  的真卡片上确认工具行不再显示「渲染失败」、轮末卡的 caret 仍朝右（展开时转 90°）。`test/smoke.mjs` 是桩，
-  **桩绿不等于真卡片绿**——见上面那条图标导出名的教训。
+- **0.2 线的 live 渲染**（2026-09-29 新增，含当天第二处修复）：图标改名、`peerDependencies` 放宽、以及
+  **轮末槽 list 语义修复（0.7.1）**都只验到桩与真实 `SlotCore` 探针，需要在 `0.2.0-rc.1` 的真卡片上确认：
+  工具行不再显示「渲染失败」、轮末卡由**本插件**接管（「N 个文件已更改」+ 逐文件「审查」「打开」+ 右键菜单），
+  且不改文件的轮次不出现空卡。`test/smoke.mjs` 是桩，**桩绿不等于真卡片绿**——见上面那条图标导出名的教训
+  与「0.2 把轮末槽从 chain 改成了 list」。
 
 - **live 验收**：A20（整块加深）、A21（真实行号）、A22（PTC 行）、A23（host 缺席时全是相对编号）、
   A24（定位不到的行）、A25–A27（上下文补行）、A28（crash boundary 的真实观感）、A29（不等长 run）——
