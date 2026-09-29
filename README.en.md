@@ -10,7 +10,7 @@ English | [中文](README.md)
 </p>
 
 [![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-![DSH](https://img.shields.io/badge/DSH-0.1.5--rc.2-4c6ef5?style=flat-square&labelColor=454a54)
+![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.1-4c6ef5?style=flat-square&labelColor=454a54)
 [![stars](https://img.shields.io/github/stars/senyayume/dsh-edit-diff?style=flat-square)](https://github.com/senyayume/dsh-edit-diff/stargazers)
 
 A DeepSeek Harness client plugin that redraws line-level diffs on file-mutation tool cards: unchanged
@@ -66,10 +66,17 @@ reveal route unregistered, and the client's POST comes back as **405** from the 
 
 ## Requirements
 
-- Tested on the DSH Desktop harness `0.1.5-rc.2` (`@deepseek-ai/dsh-client-ui-primitives` 0.1.5-rc.2);
-  route registration was also checked on CLI harness `0.1.1`. On a harness without
-  `uiConversation.events` and the `conversation.chat.turnTail` slot the plugin degrades quietly to
-  taking over the tool rows only.
+- Tested on the DSH Desktop harness `0.2.0-rc.1` (`@deepseek-ai/dsh-client-ui-primitives` 0.2.0-rc.1);
+  the 0.1 line was developed on `0.1.5-rc.2`, and route registration was also checked on CLI harness `0.1.1`.
+  The only client API difference between the two lines is the **exported icon names**: `IconEditOutline16` /
+  `IconChevronRightOutline14` on 0.1 are `IconEditOutlineRegular` / `IconChevronRightOutlineRegular` on 0.2
+  (the `…Artwork` / `…Regular` / `…Medium` family all take the same `size` prop), and `lib/client.js`
+  resolves both. On a harness without `uiConversation.events` and the `conversation.chat.turnTail` slot the
+  plugin degrades quietly to taking over the tool rows only.
+- **DSH 0.2 gates plugin bundles by `peerDependencies`**: a bundle whose `@deepseek-ai/dsh*` ranges do not
+  accept the running engine is skipped **silently** at profile load — installed, still listed in
+  `dsh.profile.bundles`, loaded by nobody. On an untested harness grant an exemption for the exact version
+  pair: `dsh plugin allow-version dsh-edit-diff@<plugin version> --dsh-version <harness version> --accept-risk`.
 - Node ≥ 18 and React 18 to run this repository's tests.
 - Reveal is verified on Windows 11. The macOS and Linux commands exist in the code but are **untested on
   real machines**.
@@ -94,7 +101,7 @@ remaining omission is recorded in the Chinese README's 已知限制 section, inc
 is not an option here.
 
 Syntax highlighting uses a **local tokenizer shipped with this plugin**, because
-`@deepseek-ai/dsh-client-ui-primitives@0.1.5-rc.2` does **not export** its highlighter:
+`@deepseek-ai/dsh-client-ui-primitives` (checked on both `0.1.5-rc.2` and `0.2.0-rc.1`) does **not export** its highlighter:
 `highlightLines`, `subscribeGrammarLoaded` and `grammarLoadCount` are **defined but not exported** — they
 are visible inside the module and used by the package's own `CodeBlock`, yet absent from its `export {}`
 list. So the plugin cannot reuse the built-in highlighter, and patching the shipped primitives is not an

@@ -10,7 +10,7 @@
 </p>
 
 [![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-![DSH](https://img.shields.io/badge/DSH-0.1.5--rc.2-4c6ef5?style=flat-square&labelColor=454a54)
+![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.1-4c6ef5?style=flat-square&labelColor=454a54)
 [![stars](https://img.shields.io/github/stars/senyayume/dsh-edit-diff?style=flat-square)](https://github.com/senyayume/dsh-edit-diff/stargazers)
 
 DSH 客户端插件：文件变更工具的卡片上显示 `+N -M` 分色统计，展开后是**一行只出现一次**的差异体——
@@ -65,7 +65,8 @@ DSH 客户端插件：文件变更工具的卡片上显示 `+N -M` 分色统计�
 
 ### 系统要求
 
-- **DSH**：开发与实测环境是 DSH Desktop 自带 harness `0.1.5-rc.2`（`@deepseek-ai/dsh-client-ui-primitives` 同版本），宿主路由的注册另在 CLI harness `0.1.1` 上验过。更低的版本没测：若那个版本没有 `uiConversation.events` 与 `conversation.chat.turnTail` 槽位，插件会安静降级成「只接管工具行、不出轮末卡」（`lib/client.js` 里就是这么分支的）。
+- **DSH**：开发与实测环境是 DSH Desktop 自带 harness `0.2.0-rc.1`（`@deepseek-ai/dsh-client-ui-primitives` 同版本）；0.1 线在 `0.1.5-rc.2` 上开发，宿主路由的注册另在 CLI harness `0.1.1` 上验过。两条线的客户端 API 差异只在图标的**导出名**：0.1 的 `IconEditOutline16` / `IconChevronRightOutline14` 在 0.2 里叫 `IconEditOutlineRegular` / `IconChevronRightOutlineRegular`（`…Artwork` / `…Regular` / `…Medium` 收同一个 `size` 属性），`lib/client.js` 两个名字都试，所以同一个 bundle 两条线都能跑。更低的版本没测：若那个版本没有 `uiConversation.events` 与 `conversation.chat.turnTail` 槽位，插件会安静降级成「只接管工具行、不出轮末卡」（`lib/client.js` 里就是这么分支的）。
+- **DSH 0.2 的插件版本门禁**：0.2 起，宿主启动时会拿 `peerDependencies` 里的 `@deepseek-ai/dsh*` 范围逐 bundle 比对引擎版本，不满足的 bundle **静默跳过**——插件装上了、`dsh.profile.bundles` 里也有，但一行日志都不打（只有 `dsh plugin` CLI 路径会往 stderr 打 `skipping profile bundle …`）。本插件的 `peerDependencies` 因此显式列出已验证的版本带；若装在范围外的 harness 上，先在插件页或 CLI 为**精确版本**开豁免，否则不会加载：`dsh plugin allow-version dsh-edit-diff@<插件版本> --dsh-version <harness 版本> --accept-risk`。
 - **Node**：安装由 `dsh plugin add`（内部 pnpm）完成；跑本仓测试需要 Node ≥ 18 与 React 18（`npm install` 会装，也可用 DSH 自带那份，见「验证」）。
 - **平台**：「在资源管理器中打开」在 Windows 11 实测（`explorer.exe /n,/select,…`）；macOS 走 `open -R`、Linux 走 `xdg-open <目录>`——代码在，但**未在真机验证**。
 
@@ -248,7 +249,7 @@ if (intended.tool === "str_replace_editor") return null;   // 该工具一律不
   认不出语言时 token 为空，此时前景由 `.dsh-edit-diff-body` 继承主题，和内置 `CodeBlock` 的 `var(--shiki-foreground)` 同一路。
   `+N -M` 头部小药丸（`.dsh-edit-diff-added` / `.dsh-edit-diff-removed`）**不在此列**：那里没有 token，红绿文字就是它该有的样子。
 
-- **高亮器是本插件自带的本地分词器**：`@deepseek-ai/dsh-client-ui-primitives@0.1.5-rc.2`
+- **高亮器是本插件自带的本地分词器**：`@deepseek-ai/dsh-client-ui-primitives`（0.1.5-rc.2 与 0.2.0-rc.1 都核过）
   **不导出**它的高亮器——那一份 `export {...}` 列表里只有 `CodeBlock` 等组件，`highlightLines` /
   `subscribeGrammarLoaded` / `grammarLoadCount` 都是**有定义、没导出**（在模块内部供它自己的
   `CodeBlock` 使用）。所以插件**读不到**它们，也就无法复用内置高亮器。
@@ -533,7 +534,7 @@ if (intended.tool === "str_replace_editor") return null;   // 该工具一律不
   `--dsw-alias-markdown-code-block` / `--dsw-font-markdown-code-block`（内置 DiffBlock 用的是同一批）；
   轮末卡另用 `--dsw-alias-label-primary` / `--dsw-alias-label-caption` / `--dsw-alias-border-l1` /
   `--dsw-alias-interactive-bg-hover-solid`，以及 primitives 的 `FileTypeIcon`（`{ path, size }`，按扩展名
-  分类着色）与 `IconChevronRightOutline14`（折叠加号，展开时 `rotate(90deg)`，同 ZCode 的做法）。
+  分类着色）与 `IconChevronRightOutlineRegular`（0.1 线里叫 `IconChevronRightOutline14`；折叠加号，展开时 `rotate(90deg)`，同 ZCode 的做法）。
 
 ## 「在资源管理器中打开」的参照实现（照抄的是谁）
 

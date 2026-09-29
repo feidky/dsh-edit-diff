@@ -84,9 +84,9 @@ const registrations = [];
 const primitivesStub = {
 	DisclosureRow: ({ title, collapsedContent, children }) =>
 		React.createElement("div", { "data-title": title }, collapsedContent, children),
-	IconEditOutline16: () => React.createElement("i", null, "icon"),
+	IconEditOutlineRegular: () => React.createElement("i", null, "icon"),
 	FileTypeIcon: ({ path, size }) => React.createElement("i", { "data-file-type": path, "data-size": size }),
-	IconChevronRightOutline14: () => React.createElement("i", null, "caret"),
+	IconChevronRightOutlineRegular: () => React.createElement("i", null, "caret"),
 	Menu: ({ open, items }) => React.createElement("div", { "data-menu": open === true ? "open" : "closed" }, items.map((item) => React.createElement("span", { key: item.id, "data-menu-item": item.id }, item.label))),
 	StateDot: ({ state }) => React.createElement("i", null, state),
 	writeClipboard: () => Promise.resolve(true)

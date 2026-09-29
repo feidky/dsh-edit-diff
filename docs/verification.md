@@ -41,6 +41,16 @@ markdown 整个不做分词（`PLAIN_LANGS`）；`yaml`/`toml`/`ini` 只做词�
 **该桩已删除**：现在分词器是插件自己的，不再有任何非导出依赖可被假桩掩盖。
 核对一行即可：`grep '^export {' <primitives>/lib/index.js`。
 
+**同一类教训在 2026-09-29 又踩了一次（图标导出名）**：`lib/client.js` 一直解构 0.1 线的
+`IconEditOutline16` / `IconChevronRightOutline14`，而 `0.2.0-rc.1` 的 primitives 导出的是
+`IconEditOutlineRegular` / `IconChevronRightOutlineRegular`（`…Artwork` / `…Regular` / `…Medium` 收同一个
+`size`）。名字读出来是 `undefined`，一渲染就抛 `Element type is invalid`，被卡片自己的边界接住显示
+「渲染失败」。而 `test/smoke.mjs` 的桩里写的正是**旧名字**，于是插件和桩一起绿、真卡片却崩：桩又一次
+「按调用方期望的形状」写，不是按模块的真实导出表写——和上面那条高亮器教训是同一个错。
+现在桩换成 0.2 的导出名，插件用 `primitives.<新名> ?? primitives.<旧名>` 兼容两条线；
+`IconChevronRightOutline` 的调用另从 `null` 改成 `{ size: 14 }`（新名字不再自带像素尺寸）。
+核对导出表：`grep -o 'Icon[A-Za-z]*Outline[A-Za-z]*' <primitives>/lib/index.js | sort -u`。
+
 **像素级验收口径**（本轮实际做过，harness 不入库）：用一次性脚本加载 `lib/client.js`，
 以真实主题样式表（`ui-theme` 的 `base.css` + `shiki.css`）+ 插件自身 CSS，把 `EditDiffRow`
 的真实 DOM 渲染成静态页，再用 headless Edge 截图，暗/亮两套主题各一张。结论：`.py` 的关键字/
@@ -328,7 +338,11 @@ del 标记: 「这个号可能不是文件里的真行号」。区分 | 靠字�
 **保持自写分词器**。理由与两条路的实测代价写进了 `../README.md` 的「路线选择」一节，并修掉了
 那条「唯一的可行路径」的过宽记录（它漏了「可以自带 shiki」）。
 
-## 未闭合（2 项）
+## 未闭合（3 项）
+
+- **0.2 线的 live 渲染**（2026-09-29 新增）：图标改名与 `peerDependencies` 放宽之后，需要在 `0.2.0-rc.1`
+  的真卡片上确认工具行不再显示「渲染失败」、轮末卡的 caret 仍朝右（展开时转 90°）。`test/smoke.mjs` 是桩，
+  **桩绿不等于真卡片绿**——见上面那条图标导出名的教训。
 
 - **live 验收**：A20（整块加深）、A21（真实行号）、A22（PTC 行）、A23（host 缺席时全是相对编号）、
   A24（定位不到的行）、A25–A27（上下文补行）、A28（crash boundary 的真实观感）、A29（不等长 run）——
