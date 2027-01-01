@@ -7,4 +7,4 @@
 - **diff 正文可选中复制**（7bbee7a）：`.dsh-edit-diff-scroll` 加 `user-select:text`（反转宿主轮末容器禁选；9e3f02e 补 `-webkit-` 前缀）
 - **turn 卡多文件同时展开**（982a5e3）：`openPath` 单值改 `openPaths` Set——审查按钮不再互斥，A/B 可同时展开
 - **字号设置界面**（9e3f02e；吸收 5a8c089 的字体加大两号）：`--dsh-edit-diff-font-size` 变量 10–20px、默认 12（CSS 兜底同值）；行高 = 字号 + 8px（字号 ≤13px 时由行的 22px min-height 地板决定）；`plugins.bundle.config` 槽设置卡（左标签右输入框、无按钮）+ host 半体 `Config` schema 经 configForms 读写，400ms 去抖合并写入、失败回滚；devDep 供 fork 本地 npm install 后跑 host 测试
-- **换行设置**（本提交）：`--dsh-edit-diff-white-space` 等 4 个变量驱动（关态 = 上游原样）；设置卡第二行 checkbox；开态行变三列 grid `[标记 2ch][行号][正文]`（标记在前与上游行内流一致）悬挂缩进、`overflow-wrap:break-word`、path 行贴左。行号列 `minmax` 随内容生长（4 位行号不折行）。**顺带修复**：`flex-shrink:0`——字号 ≥15 且行数 >13 时上游会把行压回 22px min-height 导致文字重叠，此修复在关态也生效（默认字号 12–14 与上游零差异）
+- **换行设置**（9216ed4）：`--dsh-edit-diff-white-space` 等 4 个变量驱动（关态 = 上游原样）；设置卡第二行 checkbox；开态行变三列 grid `[标记 2ch][行号][正文]`（标记在前与上游行内流一致）悬挂缩进、`overflow-wrap:break-word`、path 行贴左。行号列 `minmax` 随内容生长（4 位行号不折行）。**顺带修复**：`flex-shrink:0`——字号 ≥15 且行数 >13 时上游会把行压回 22px min-height 导致文字重叠，此修复在关态也生效（默认字号 12–14 与上游零差异）
