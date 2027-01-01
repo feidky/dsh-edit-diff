@@ -4,12 +4,19 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join, win32 } from "node:path";
-import { READ_ROUTE, REVEAL_EXEC_OPTIONS, REVEAL_ROUTE, anchorDefinition, anchorHunks, apply, isTrustedRequest, mountAnchors, revealCommand, revealTargetOf } from "../lib/index.js";
+import { Config, READ_ROUTE, REVEAL_EXEC_OPTIONS, REVEAL_ROUTE, anchorDefinition, anchorHunks, apply, isTrustedRequest, mountAnchors, revealCommand, revealTargetOf } from "../lib/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoFile = join(here, "..", "lib", "index.js");
 
 assert.equal(REVEAL_ROUTE, "/edit-diff/reveal", "the client half posts to this exact route");
+
+// ==== 配置 schema：与 client 半体的共享常量互为镜像，两侧测试各钉同一组字面量 ====
+const resolvedSize = Config({});
+assert.equal(resolvedSize.fontSize.get(), 12, "the schema default matches the client's FONT_SIZE_DEFAULT");
+assert.throws(() => Config({ fontSize: 9 }), "below the client's FONT_SIZE_MIN is refused");
+assert.throws(() => Config({ fontSize: 21 }), "above the client's FONT_SIZE_MAX is refused");
+assert.throws(() => Config({ fontSize: 10.5 }), "a non-integer size is refused");
 
 // 平台命令：Windows 用 /n 强制新窗口，让手势每次都有一只看得到的结果
 // （实测普通 /select 在目录已开窗时也照样再开一只并置前，/n 不比它慢）。

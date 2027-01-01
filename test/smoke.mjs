@@ -68,6 +68,8 @@ const expand = (node) => {
 	};
 };
 const render = (element) => JSON.stringify(expand(element));
+/** One slots.register stand-in: keep the options and the render function together. */
+const passthroughRegister = (options, render) => ({ ...options, render });
 /**
  * The text of every inline mark span in a rendered tree, concatenated.
  *
@@ -99,16 +101,19 @@ const primitivesStub = {
  * the plugin's own and is reached through `__internals`.
  */
 
+const installedStyles = [];
 const sandbox = {
 	window: { __ModuleLoader__: { load: (registration) => registrations.push(registration) } },
 	navigator: { language: "zh-CN" },
 	URL,
 	document: {
 		querySelector: () => null,
-		createElement: () => ({ dataset: {}, set textContent(value) { this._text = value; } }),
-		head: { appendChild: () => {} }
+		createElement: () => ({ dataset: {}, set textContent(value) { this._text = value; }, get textContent() { return this._text; } }),
+		head: { appendChild: (tag) => { installedStyles.push(tag); } }
 	},
-	console
+	console,
+	setTimeout,
+	clearTimeout
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
@@ -230,6 +235,12 @@ assert.equal(internals.stateOf({ ...settledBlock, isError: true, error: { code: 
 assert.equal(internals.titleKeyOf("write", {}), "write");
 assert.equal(internals.titleKeyOf("str_replace_editor", { command: "view" }), "read");
 assert.equal(internals.titleKeyOf("str_replace_editor", { command: "str_replace" }), "edit");
+assert.equal(internals.titleKeyOf("apply_patch", {}), "edit");
+assert.equal(internals.clampFontSize("abc"), 12, "unparsable input yields the default size");
+assert.equal(internals.clampFontSize(undefined), 12, "a never-set value lands on the default");
+assert.equal(internals.clampFontSize(7), 10, "below range clamps up");
+assert.equal(internals.clampFontSize(33), 20, "above range clamps down");
+assert.equal(internals.clampFontSize(15.4), 15, "fractional input rounds");
 
 const subCallBlock = {
 	...settledBlock,
@@ -374,27 +385,97 @@ const fakeSessions = {
 const fakeCtx = {
 	get: (name) => name === "locale" ? { getSnapshot: () => ({ active: "zh-CN" }) } : name === "uiConversation" ? { events: { register: (definition) => definitions.push(definition) } } : name === "sessions" ? fakeSessions : void 0,
 	slots: {
-		register: (options) => options,
+		register: passthroughRegister,
 		inject: (name, factory) => slotsCalls.push([name, factory(SESSION_ID)])
 	}
 };
 moduleExports.apply(fakeCtx);
-assert.equal(slotsCalls.length, 5, "four tool rows plus the turn tail");
+assert.equal(slotsCalls.length, 7, "five tool rows, the turn tail, and the bundle config row");
 assert.deepEqual(slotsCalls.map(([name]) => name), [
+	"plugins.bundle.config",
+	"tool.call.toolview",
 	"tool.call.toolview",
 	"tool.call.toolview",
 	"tool.call.toolview",
 	"tool.call.toolview",
 	"conversation.chat.turnTail"
 ]);
-assert.deepEqual(slotsCalls.slice(0, 4).map(([, options]) => options.key), [
+assert.deepEqual(slotsCalls.slice(1, 6).map(([, options]) => options.key), [
 	"edit",
 	"write",
 	"insert",
-	"str_replace_editor"
+	"str_replace_editor",
+	"apply_patch"
 ]);
-for (const [, options] of slotsCalls.slice(0, 4)) assert.equal(options.priority, -1, "tool rows shadow the built-in rows");
-const tailOptions = slotsCalls[4][1];
+for (const [, options] of slotsCalls.slice(1, 6)) assert.equal(options.priority, -1, "tool rows shadow the built-in rows");
+assert.equal(slotsCalls[0][1].key, "dsh-edit-diff", "the settings row keys by the bundle package name");
+const settingsRow = slotsCalls[0][1];
+assert.equal(typeof settingsRow.render, "function", "the settings row registers a render function");
+assert.equal(settingsRow.render({ view: "summary" }), null, "the summary view renders null per the slot contract");
+const settingsHtml = render(settingsRow.render({ view: "page" }));
+assert.match(settingsHtml, /"className":"dsh-edit-diff-settings-row"/, "the settings row renders its card row");
+assert.match(settingsHtml, /"className":"dsh-edit-diff-settings-input","type":"number"/, "the settings input is a number field");
+assert.match(settingsHtml, /差异字号/, "the title comes from the zh dictionary");
+assert.match(settingsHtml, /设置暂不可用/, "without a configForms service the row degrades to unavailable");
+// 两个 id 的跨文件镜像：行 id ↔ cordis.patch.yml 的 insert 行；槽 key ↔ package.json 包名。
+// 两端任何一侧改了名字，这里立刻红——configForms 退化与「configured 不渲染」都是静默的。
+const liveInternals = moduleExports.__internals;
+assert.equal(liveInternals.SETTINGS_ROW_ID, "edit-diff", "the configForms row id the client asks for");
+assert.equal(liveInternals.BUNDLE_KEY, JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")).name, "the slot key equals the bundle package name");
+const patchText = readFileSync(join(here, "..", "cordis.patch.yml"), "utf8");
+assert.ok(patchText.includes("- id: " + liveInternals.SETTINGS_ROW_ID), "the profile patch row keeps the row id");
+assert.ok(patchText.includes("name: " + liveInternals.BUNDLE_KEY), "and the bundle name");
+// 写路径全链路：pending / Enter 立即提交 / 成功本地 merge / 拒写回滚——store 不再内嵌宿主接线，直接实例化 + 假 handle 驱动。
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const writes = [];
+const fakeHandle = {
+	value: { fontSize: 12 },
+	getSnapshot() { return { status: "ready", value: this.value, revision: 1, writable: true }; },
+	subscribe: () => () => {},
+	set(field, value) {
+		writes.push([field, value]);
+		if (value === 15) return Promise.resolve(false);
+		this.value = { ...this.value, [field]: value };
+		return Promise.resolve(true);
+	}
+};
+const wStore = liveInternals.createFontSizeStore();
+const detachStore = wStore.attach(fakeHandle);
+assert.equal(wStore.getSnapshot().committed, 12, "attach reads the host snapshot");
+wStore.setRaw("14");
+assert.equal(wStore.getSnapshot().display, "14", "typing shows the raw text");
+assert.equal(wStore.getSnapshot().committed, 12, "and does not advance the committed value");
+wStore.commitNow();
+await tick();
+assert.equal(writes.length, 1, "Enter commits immediately");
+assert.deepEqual(writes[0], ["fontSize", 14], "with the field and the pending value");
+assert.equal(wStore.getSnapshot().committed, 14, "a successful write advances the committed value");
+wStore.setRaw("15");
+wStore.commitNow();
+await tick();
+assert.equal(writes.length, 2, "the refused write went out too");
+assert.equal(wStore.getSnapshot().failed, true, "a refused write raises the failure flag");
+assert.equal(wStore.getSnapshot().display, "14", "and rolls the display back to the committed value");
+wStore.setRaw("16");
+assert.equal(wStore.getSnapshot().failed, false, "typing again clears the failure flag");
+detachStore();
+assert.equal(wStore.getSnapshot().unavailable, true, "detaching degrades the row to unavailable");
+wStore.dispose();
+
+// available 态：常量 → DICT 函数 → 面板渲染整条链（上面的 fakeCtx 只测了无服务的降级态）。
+const readySlots = [];
+moduleExports.apply({
+	get: (name) => name === "locale" ? { getSnapshot: () => ({ active: "zh-CN" }) } : name === "sessions" ? fakeSessions : void 0,
+	inject: (deps, callback) => callback({
+		configForms: { get: () => ({ getSnapshot: () => ({ status: "ready", value: { fontSize: 12 }, revision: 1, writable: true }), subscribe: () => () => {}, set: () => Promise.resolve(true) }) },
+		effect: (factory) => { factory(); }
+	}),
+	slots: { register: passthroughRegister, inject: (name, factory) => readySlots.push([name, factory(SESSION_ID)]) }
+});
+const readyRow = readySlots.find(([name]) => name === "plugins.bundle.config")[1];
+const readyHtml = render(readyRow.render({ view: "page" }));
+assert.match(readyHtml, /10–20 px，默认 12/, "the ready-state hint carries the constants through the DICT function");
+const tailOptions = slotsCalls[6][1];
 // 轮末条目必须严格排在 -1 之下：0.1 的链按优先级升序选举、同优先级按注册先后，第三方插件
 // （dsh-better-sidebar 0.19.1 就是）同样用 -1 遮蔽内置行，靠注册顺序赢过它等于靠运气；
 // 0.2 的 list 里同一格（`id`）只画优先级最低的那条，-100 一样要低过内置那条的 0。
@@ -676,17 +757,19 @@ const sharedCtx = {
 		} }
 	} : void 0,
 	slots: {
-		register: (options) => options,
+		register: passthroughRegister,
 		inject: (name, factory) => sharedCalls.push([name, factory(SESSION_ID)])
 	}
 };
 moduleExports.apply(sharedCtx);
-const sharedRowA = sharedCalls[0][1].inject();
-const sharedRowB = sharedCalls[3][1].inject();
-// 四个工具行 + 轮末槽。**旧断言写的是 4**——它把「拿不到 uiConversation 就整段 return」
+const sharedRowA = sharedCalls[1][1].inject();
+const sharedRowB = sharedCalls[4][1].inject();
+// 五个工具行 + 轮末槽 + 设置行。**旧断言写的是 4**——它把「拿不到 uiConversation 就整段 return」
 // 这个缺陷当成预期行为钉住了，所以轮末卡消失时测试照样全绿。槽位现在无条件注册。
-assert.equal(sharedCalls.length, 5, "four tool rows plus the turn tail, even without the conversation seat");
+assert.equal(sharedCalls.length, 7, "five tool rows, the turn tail, and the bundle config row, even without the conversation seat");
 assert.deepEqual(sharedCalls.map(([name]) => name), [
+	"plugins.bundle.config",
+	"tool.call.toolview",
 	"tool.call.toolview",
 	"tool.call.toolview",
 	"tool.call.toolview",
@@ -709,11 +792,11 @@ moduleExports.apply({
 		} }
 	} : void 0,
 	slots: {
-		register: (options) => options,
+		register: passthroughRegister,
 		inject: (name, factory) => noCalls.push([name, factory(SESSION_ID)])
 	}
 });
-const noRow = noCalls[0][1].inject();
+const noRow = noCalls[1][1].inject();
 assert.equal(plain(await noRow.probeReveal()), false);
 assert.equal(plain(await noRow.probeReveal()), false);
 assert.equal(noRpc.length, 2, "答「不可以」不记忆：连接可能稍后就绪，下次右键要能重试");
@@ -729,7 +812,7 @@ moduleExports.apply({
   get: (name) => name === "locale" ? { getSnapshot: () => "zh-CN", subscribe: () => () => {} }
     : name === "sessions" ? { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } } : void 0,
   slots: {
-    register: (options) => options,
+    register: passthroughRegister,
     inject: (name, factory) => noConvSlots.push([name, factory(SESSION_ID)])
   }
 });
@@ -756,7 +839,7 @@ const applyWithRivals = (occupants) => {
 			: name === "sessions" ? { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } }
 				: name === "uiConversation" ? { events: { register: () => () => {} } } : void 0,
 		slots: {
-			register: (options) => options,
+			register: passthroughRegister,
 			inject: (name, factory) => calls.push([name, factory(SESSION_ID)]),
 			snapshot: () => [{ occupants }],
 			subscribe: (key, fn) => {
@@ -1672,11 +1755,10 @@ assert.match(bareBoundary, /差异卡渲染失败/, "a boundary without a dictio
 assert.match(bareBoundary, /重试/, "falling back to the built-in Chinese labels");
 
 // 样式表：底色落在行类上，语法色只在 token 上，且主题变量仍是唯一真源。
-// 按内容定位那条样式表，不用行号：bundle 上方每加一段注释/绑定都会让行号漂移，
-// 断言就会去匹配一段无关正文（2026-09-21 加语法着色绑定与注释时实际踩到）。
-const cssLine = readFileSync(bundlePath, "utf8").split("\n").find((line) => line.includes(".dsh-edit-diff-root{"));
-assert.ok(cssLine !== void 0, "the stylesheet line is present in the bundle");
-const css = cssLine;
+// 读「安装进 document 的样式表」而不是扫源码文本：源码里的兜底值是模板插值
+// （${FONT_SIZE_DEFAULT}px），安装后的串才是浏览器真正看到的。
+assert.ok(installedStyles.length > 0, "the stylesheet is installed into the document head");
+const css = installedStyles.map((tag) => tag.textContent).join("\n");
 assert.match(css, /\.dsh-edit-diff-del\{background:var\(--dsh-edit-diff-del-bg\)\}/, "the removed row paints its own background");
 assert.match(css, /\.dsh-edit-diff-add\{background:var\(--dsh-edit-diff-add-bg\)\}/, "the added row paints its own background");
 // 整行底色是唯一的增删信号：行类不得再强制文字颜色，否则 shiki 的 token 颜色会被继承盖掉，
@@ -1694,10 +1776,13 @@ assert.match(css, /--dsh-edit-diff-add-bg:color-mix\(in srgb,var\(--dsw-alias-st
 assert.match(css, /\.dsh-edit-diff-stat\{[^}]*border-radius:4px/, "the header stat is a pill, not bare coloured text");
 assert.match(css, /\.dsh-edit-diff-added\{background:var\(--dsh-edit-diff-add-bg\)/, "the added half of a stat wears the wash");
 assert.match(css, /\.dsh-edit-diff-footer\{padding-top:8px/, "the footer rule survives the stylesheet edit");
+assert.match(css, /\.dsh-edit-diff-body\{[^}]*--dsh-edit-diff-body-size:var\(--dsh-edit-diff-font-size,12px\)/, "the body size follows the plugin variable with a 12px fallback");
+assert.match(css, /line-height:calc\(var\(--dsh-edit-diff-body-size\) \+ 8px\)/, "the line height stays 8px above the body size");
+assert.match(css, /\.dsh-edit-diff-settings-row\{/, "the settings row styles exist");
 assert.match(css, /\.dsh-edit-diff-retry\{[^}]*border-radius:999px/, "the fallback's retry control is a pill, like the card's other buttons");
 // 行底要铺满整行（短行也铺满、长行随内容撑开），这样它读起来是「一行有底色」，
 // 而不是「一段文字被涂了色」。
-assert.match(css, /\.dsh-edit-diff-scroll\{[^}]*display:flex[^}]*flex-direction:column\}/, "rows stack as flex items so a short row still fills the width");
+assert.match(css, /\.dsh-edit-diff-scroll\{[^}]*display:flex[^}]*flex-direction:column[^}]*\}/, "rows stack as flex items so a short row still fills the width");
 assert.match(css, /\.dsh-edit-diff-line\{[^}]*min-width:max-content/, "a long row grows past the container and scrolls instead of clipping its tint");
 
 console.log("smoke: ok");
