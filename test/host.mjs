@@ -17,6 +17,8 @@ assert.equal(resolvedSize.fontSize.get(), 12, "the schema default matches the cl
 assert.throws(() => Config({ fontSize: 9 }), "below the client's FONT_SIZE_MIN is refused");
 assert.throws(() => Config({ fontSize: 21 }), "above the client's FONT_SIZE_MAX is refused");
 assert.throws(() => Config({ fontSize: 10.5 }), "a non-integer size is refused");
+assert.equal(resolvedSize.wrapLines.get(), false, "the wrap default is off");
+assert.equal(Config({ wrapLines: true }).wrapLines.get(), true, "and the toggle accepts true");
 
 // 平台命令：Windows 用 /n 强制新窗口，让手势每次都有一只看得到的结果
 // （实测普通 /select 在目录已开窗时也照样再开一只并置前，/n 不比它慢）。

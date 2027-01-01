@@ -102,6 +102,12 @@ const primitivesStub = {
  */
 
 const installedStyles = [];
+/** Every CSS variable written to the document root, as [name, value]; removals record null. */
+const rootVars = [];
+const rootStyle = {
+	setProperty: (name, value) => { rootVars.push([name, value]); },
+	removeProperty: (name) => { rootVars.push([name, null]); }
+};
 const sandbox = {
 	window: { __ModuleLoader__: { load: (registration) => registrations.push(registration) } },
 	navigator: { language: "zh-CN" },
@@ -109,7 +115,8 @@ const sandbox = {
 	document: {
 		querySelector: () => null,
 		createElement: () => ({ dataset: {}, set textContent(value) { this._text = value; }, get textContent() { return this._text; } }),
-		head: { appendChild: (tag) => { installedStyles.push(tag); } }
+		head: { appendChild: (tag) => { installedStyles.push(tag); } },
+		documentElement: { style: rootStyle }
 	},
 	console,
 	setTimeout,
@@ -434,12 +441,12 @@ const fakeHandle = {
 	subscribe: () => () => {},
 	set(field, value) {
 		writes.push([field, value]);
-		if (value === 15) return Promise.resolve(false);
+		if (value === 15 || (field === "wrapLines" && value === false)) return Promise.resolve(false);
 		this.value = { ...this.value, [field]: value };
 		return Promise.resolve(true);
 	}
 };
-const wStore = liveInternals.createFontSizeStore();
+const wStore = liveInternals.createSettingsStore();
 const detachStore = wStore.attach(fakeHandle);
 assert.equal(wStore.getSnapshot().committed, 12, "attach reads the host snapshot");
 wStore.setRaw("14");
@@ -454,10 +461,29 @@ wStore.setRaw("15");
 wStore.commitNow();
 await tick();
 assert.equal(writes.length, 2, "the refused write went out too");
-assert.equal(wStore.getSnapshot().failed, true, "a refused write raises the failure flag");
+assert.equal(wStore.getSnapshot().failed, "fontSize", "a refused write raises the font row's failure flag");
 assert.equal(wStore.getSnapshot().display, "14", "and rolls the display back to the committed value");
+// 交叉互不清：字号行失败态下切换换行，字号行的红字必须留着（L2）。
+wStore.setWrap(true);
+assert.equal(wStore.getSnapshot().failed, "fontSize", "toggling wrap leaves the font row's failure flag alone");
+await tick();
+assert.equal(wStore.getSnapshot().failed, "fontSize", "a settled successful wrap write must not clear the font row's failure flag either");
 wStore.setRaw("16");
-assert.equal(wStore.getSnapshot().failed, false, "typing again clears the failure flag");
+assert.equal(wStore.getSnapshot().failed, null, "typing in the font row clears its own failure flag");
+wStore.setWrap(true);
+await tick();
+assert.deepEqual(writes[3], ["wrapLines", true], "the wrap toggle writes immediately (writes[2] is the cross-clear toggle above)");
+assert.equal(wStore.getSnapshot().wrap, true, "and advances the wrap state");
+wStore.setWrap(false);
+await tick();
+assert.equal(writes.length, 5, "the refused wrap write went out (5 = two font + cross-clear wrap + wrap toggle + refused wrap)");
+assert.equal(wStore.getSnapshot().failed, "wrapLines", "and flags the wrap row");
+assert.equal(wStore.getSnapshot().wrap, true, "the wrap state keeps the accepted value");
+// 反向交叉：换行行失败态下在字号行输入，换行行的红字必须留着（L2）。
+wStore.setRaw("17");
+assert.equal(wStore.getSnapshot().failed, "wrapLines", "typing in the font row leaves the wrap row's failure flag alone");
+wStore.setWrap(true);
+assert.equal(wStore.getSnapshot().failed, null, "toggling wrap again clears its own failure flag");
 detachStore();
 assert.equal(wStore.getSnapshot().unavailable, true, "detaching degrades the row to unavailable");
 wStore.dispose();
@@ -475,6 +501,110 @@ moduleExports.apply({
 const readyRow = readySlots.find(([name]) => name === "plugins.bundle.config")[1];
 const readyHtml = render(readyRow.render({ view: "page" }));
 assert.match(readyHtml, /10–20 px，默认 12/, "the ready-state hint carries the constants through the DICT function");
+assert.match(readyHtml, /自动换行/, "the wrap row carries its title");
+assert.match(readyHtml, /"type":"checkbox"/, "the wrap control is a checkbox");
+// 换行开启态：apply 全程不抛，且三个换行变量真的写到了 document 根上——这条分支在 wrapLines=false
+// 的快照下永远不走，曾经把 `root.style.` 前缀丢掉的 ReferenceError 就是从这里漏到真机的。
+{
+	const wrapOnSlots = [];
+	rootVars.length = 0;
+	moduleExports.apply({
+		get: (name) => name === "locale" ? { getSnapshot: () => ({ active: "zh-CN" }) } : name === "sessions" ? fakeSessions : void 0,
+		inject: (deps, callback) => callback({
+			configForms: { get: () => ({ getSnapshot: () => ({ status: "ready", value: { fontSize: 12, wrapLines: true }, revision: 1, writable: true }), subscribe: () => () => {}, set: () => Promise.resolve(true) }) },
+			effect: (factory) => { factory(); }
+		}),
+		effect: (factory) => { factory(); },
+		slots: { register: passthroughRegister, inject: (name, factory) => wrapOnSlots.push([name, factory(SESSION_ID)]) }
+	});
+	assert.equal(wrapOnSlots.length, 7, "a wrap-on snapshot still registers every slot");
+	const wrapWrites = rootVars.filter(([name]) => /^--dsh-edit-diff-(white-space|line-min-width|line-display|text-display)$/.test(name));
+	// The store boots with wrap off (4 removals), then the configForms handle arrives with wrapLines:true
+	// and the attach-time snapshot commit writes all four (the fake's subscribe never fires). Exactly 8, no strays, no doubles.
+	assert.equal(wrapWrites.length, 8, "wrap-on removes each of the four wrap variables once (boot) and writes each once (form flip)");
+	assert.equal(wrapWrites.filter(([, value]) => value === null).length, 4, "four removals from the initial off state");
+	assert.equal(wrapWrites.filter(([, value]) => value !== null).length, 4, "and four writes from the wrap-on snapshot");
+	const written = Object.fromEntries(wrapWrites.filter(([, value]) => value !== null));
+	assert.equal(written["--dsh-edit-diff-white-space"], "pre-wrap", "wrap-on writes the white-space variable");
+	assert.equal(written["--dsh-edit-diff-line-min-width"], "0", "and the min-width variable");
+	assert.equal(written["--dsh-edit-diff-line-display"], "grid", "and switches the line to the three-column grid");
+	const sheetOn = installedStyles.map((tag) => tag.textContent).join("\n");
+	assert.match(sheetOn, /grid-template-columns:2ch minmax\(calc\(3ch \+ 10px\),max-content\) minmax\(0,1fr\)/, "the wrap grid puts the marker column before the line-number column, matching the inline order, and lets the number column grow for 4-digit numbers");
+	assert.match(sheetOn, /\.dsh-edit-diff-gutter\{[^}]*overflow-wrap:normal[^}]*grid-column:2;grid-row:1\}/, "the gutter owns grid column 2 and never wraps its number");
+	assert.match(sheetOn, /\.dsh-edit-diff-line::before\{[^}]*grid-column:1;grid-row:1\}/, "the marker pseudo-element owns grid column 1");
+	assert.match(sheetOn, /\.dsh-edit-diff-line\{flex-shrink:0;/, "a line never shrinks below its content — the flex column would otherwise squash wrapped rows onto each other");
+	assert.match(sheetOn, /\.dsh-edit-diff-path>\.dsh-edit-diff-text\{grid-column:1\/-1\}/, "the path header spans the full row instead of indenting into the text column");
+	assert.match(sheetOn, /\.dsh-edit-diff-text\{display:var\(--dsh-edit-diff-text-display,contents\);grid-column:3/, "the text wrapper is box-less until wrap turns it into the grid's third column");
+	assert.equal(written["--dsh-edit-diff-text-display"], "block", "wrap-on turns the text wrapper into the grid's body cell");
+	assert.match(html, /"className":"dsh-edit-diff-text"/, "every line wraps its tokens in the text container (the grid's third column)");
+	assert.match(html, /"className":"dsh-edit-diff-gutter dsh-edit-diff-gutterRelative","children":"3"\},"_owner":null,"_store":\{\}\},\{"type":"span","key":"text","ref":null,"props":\{"className":"dsh-edit-diff-text"/, "the gutter sits before the text container, not inside it");
+}
+
+// 分行报错渲染：换行行失败时只有换行行变红、字号行提示照常（L2 的渲染面）。
+{
+	const failedStore = liveInternals.createSettingsStore();
+	const failedDetach = failedStore.attach({
+		value: { fontSize: 12, wrapLines: false },
+		getSnapshot() { return { status: "ready", value: this.value, revision: 1, writable: true }; },
+		subscribe: () => () => {},
+		set: (field) => Promise.resolve(field !== "wrapLines")
+	});
+	failedStore.setWrap(true);
+	await tick();
+	assert.equal(failedStore.getSnapshot().failed, "wrapLines", "the refused wrap write flags the wrap row");
+	const rawInternals2 = moduleExports.__internals;
+	const failedHtml = render(React.createElement(rawInternals2.guarded(rawInternals2.DiffSettingsPanel, "设置区"), { locale: void 0, store: failedStore }));
+	assert.match(failedHtml, /"className":"dsh-edit-diff-settings-hint is-failed","children":"未能保存，请重试"/, "the wrap row shows the failure in red");
+	const rowsHtml = failedHtml.split('"className":"dsh-edit-diff-settings-row"');
+	assert.equal(rowsHtml.length, 3, "both rows still render");
+	assert.match(rowsHtml[1], /10–20 px，默认 12/, "and the font row keeps its normal hint");
+	failedDetach();
+	failedStore.dispose();
+}
+// 拒写在途时清空输入：失败后显示收敛到已提交值（回滚门 pending===null 的钉子）。
+{
+	const writes2 = [];
+	const handle2 = {
+		value: { fontSize: 12 },
+		getSnapshot() { return { status: "ready", value: this.value, revision: 1, writable: true }; },
+		subscribe: () => () => {},
+		set(field, value) {
+			writes2.push([field, value]);
+			if (field === "fontSize" && value === 10) return Promise.resolve(false);
+			this.value = { ...this.value, [field]: value };
+			return Promise.resolve(true);
+		}
+	};
+	const cStore = liveInternals.createSettingsStore();
+	cStore.attach(handle2);
+	cStore.setRaw("10");
+	cStore.commitNow();
+	cStore.setRaw("");
+	await tick();
+	assert.equal(writes2.length, 1, "the in-flight write went out and no second write followed the cleared input");
+	assert.equal(cStore.getSnapshot().failed, "fontSize", "the refusal flags the font row");
+	assert.equal(cStore.getSnapshot().display, "12", "and the display settles on the committed value after the input was cleared mid-flight");
+	cStore.dispose();
+}
+// wrap-off 态：四个换行变量只以移除（null）出现，从不写入；槽照常注册。
+// 两个 apply 各自带着初始 false 分支，关态断言保证 removeProperty 全程无一次 setProperty。
+{
+	const wrapOffSlots = [];
+	rootVars.length = 0;
+	moduleExports.apply({
+		get: (name) => name === "locale" ? { getSnapshot: () => ({ active: "zh-CN" }) } : name === "sessions" ? fakeSessions : void 0,
+		inject: (deps, callback) => callback({
+			configForms: { get: () => ({ getSnapshot: () => ({ status: "ready", value: { fontSize: 12, wrapLines: false }, revision: 1, writable: true }), subscribe: () => () => {}, set: () => Promise.resolve(true) }) },
+			effect: (factory) => { factory(); }
+		}),
+		effect: (factory) => { factory(); },
+		slots: { register: passthroughRegister, inject: (name, factory) => wrapOffSlots.push([name, factory(SESSION_ID)]) }
+	});
+	assert.equal(wrapOffSlots.length, 7, "a wrap-off snapshot still registers every slot");
+	const wrapEntries = rootVars.filter(([name]) => /^--dsh-edit-diff-(white-space|line-min-width|line-display|text-display)$/.test(name));
+	assert.equal(wrapEntries.length, 4, "wrap-off touches each of the four wrap variables exactly once");
+	assert.ok(wrapEntries.every(([, value]) => value === null), "and only to remove them — never a write");
+}
 const tailOptions = slotsCalls[6][1];
 // 轮末条目必须严格排在 -1 之下：0.1 的链按优先级升序选举、同优先级按注册先后，第三方插件
 // （dsh-better-sidebar 0.19.1 就是）同样用 -1 遮蔽内置行，靠注册顺序赢过它等于靠运气；
@@ -1779,10 +1909,13 @@ assert.match(css, /\.dsh-edit-diff-footer\{padding-top:8px/, "the footer rule su
 assert.match(css, /\.dsh-edit-diff-body\{[^}]*--dsh-edit-diff-body-size:var\(--dsh-edit-diff-font-size,12px\)/, "the body size follows the plugin variable with a 12px fallback");
 assert.match(css, /line-height:calc\(var\(--dsh-edit-diff-body-size\) \+ 8px\)/, "the line height stays 8px above the body size");
 assert.match(css, /\.dsh-edit-diff-settings-row\{/, "the settings row styles exist");
+assert.match(css, /white-space:var\(--dsh-edit-diff-white-space,pre\)/, "the line rule reads the wrap variable");
+assert.match(css, /min-width:var\(--dsh-edit-diff-line-min-width,max-content\)/, "and the min-width variable");
+assert.match(css, /overflow-wrap:break-word/, "long tokens break instead of overflowing");
 assert.match(css, /\.dsh-edit-diff-retry\{[^}]*border-radius:999px/, "the fallback's retry control is a pill, like the card's other buttons");
 // 行底要铺满整行（短行也铺满、长行随内容撑开），这样它读起来是「一行有底色」，
 // 而不是「一段文字被涂了色」。
 assert.match(css, /\.dsh-edit-diff-scroll\{[^}]*display:flex[^}]*flex-direction:column[^}]*\}/, "rows stack as flex items so a short row still fills the width");
-assert.match(css, /\.dsh-edit-diff-line\{[^}]*min-width:max-content/, "a long row grows past the container and scrolls instead of clipping its tint");
+assert.match(css, /\.dsh-edit-diff-line\{[^}]*min-width:var\(--dsh-edit-diff-line-min-width,max-content\)/, "a long row keeps its intrinsic width when the wrap variable is absent");
 
 console.log("smoke: ok");
