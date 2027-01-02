@@ -670,6 +670,58 @@ assert.deepEqual(plain(definition.match({ type: "tool/result", data: { turn: 3 }
 assert.equal(definition.match({ type: "tool/result", data: { turn: 3 } }), null, "only append-surface results are transcript material");
 assert.deepEqual(plain(definition.match({ type: "tool/ptc-dispatch", data: { parentCallId: "root_2", subCallId: "sub_1" } })), { id: "3", role: "update" }, "a PTC record routes to the turn that started its run_code");
 assert.equal(definition.match({ type: "tool/ptc-dispatch", data: { parentCallId: "nobody", subCallId: "sub_9" } }), null);
+// 多文件一次调用（apply_patch 场景）：每 hunk 一个 entry、path 取自该 hunk（上游 appendChanged 只取
+// hunks[0].path，一次调用改多文件时把整批 hunk 归到首文件名下——fork 的 apply_patch 支持暴露了它）。
+{
+	const before = definition.buildLocationData({ state }, "turn", null);
+	dispatch({
+		type: "tool/call",
+		data: { turn: 3, callId: "root_4", name: "apply_patch", arguments: JSON.stringify({ input: "patch text" }) }
+	}, 17);
+	dispatch({
+		type: "tool/result",
+		surfaceOp: "append",
+		data: { message: { content: [{ isError: false }], source: { callId: "root_4" } }, meta: { diffs: [
+			{ path: "demo/a.md", oldText: "x", newText: "y2" },
+			{ path: "demo/b.md", oldText: "u", newText: "v" },
+			{ path: "demo/a.md", oldText: "y", newText: "z2" }
+		] } }
+	}, 18);
+	const after = definition.buildLocationData({ state }, "turn", null);
+	const added = plain(after.value.changed).slice(plain(before.value.changed).length);
+	assert.equal(added.length, 3, "one apply_patch call carrying three hunks appends three entries");
+	assert.deepEqual(added.map((entry) => entry.path), ["demo/a.md", "demo/b.md", "demo/a.md"], "each entry's path comes from its own hunk, not the first one's");
+	assert.ok(added.every((entry) => entry.diffs.length === 1 && entry.diffs[0].path === entry.path), "entry.diffs holds exactly that entry's hunk");
+	assert.ok(added.every((entry) => entry.seq === 18), "all entries of one call carry the settling event's seq");
+	const merged = internals.mergeChangedFiles(after.value.changed);
+	assert.deepEqual(merged.map((row) => row.path), ["demo/a.md", "demo/b.md"], "one row per path, in first-appearance order");
+	assert.deepEqual(merged.map((row) => row.diffs.length), [4, 1], "a path edited several times keeps every hunk in settlement order (2 earlier + 2 in this call)");
+	assert.equal(merged[0].diffs.map((d) => d.newText).join("|"), "y|z|y2|z2", "hunks of the same path stay in the order they settled");
+	const cardRows = internals.buildDiffModel(merged[0].diffs);
+	assert.equal(cardRows.fileCount, 1, "one row's own model counts only its own files");
+}
+{
+	// 空 meta.diffs（metaDiffs 返回 null → deriveDiffs("apply_patch") 恒 []）必须保持 state identity。
+	// 取样点在 tool/call 之后：call 记账（calls Map）本身会换 state 对象，那是既有设计，不在本断言范围。
+	dispatch({
+		type: "tool/call",
+		data: { turn: 3, callId: "root_5", name: "apply_patch", arguments: JSON.stringify({ input: "" }) }
+	}, 19);
+	const before = state;
+	dispatch({
+		type: "tool/result",
+		surfaceOp: "append",
+		data: { message: { content: [{ isError: false }], source: { callId: "root_5" } }, meta: { diffs: [] } }
+	}, 20);
+	assert.equal(state, before, "a result with no hunks keeps the accumulator object identical (identity short-circuit)");
+	const published2 = definition.buildLocationData({ state }, "turn", null);
+	assert.equal(definition.buildLocationData({ state }, "turn", published2), published2, "an unchanged accumulator republishes the same object");
+	// seq 全有全无：该调用的 entry 在落定前一行不可见、落定行全部可见（更早调用的 entry 不受影响）。
+	const selectEarly = tailOptions.select({ turn: { data: { get: (key) => key === "edit-diff" ? published2.value : void 0 } }, seq: 17 });
+	assert.deepEqual(plain(selectEarly.changed).map((entry) => entry.seq), [11, 14], "before the settling seq none of that call's entries is visible; earlier calls are untouched");
+	const selectAll = tailOptions.select({ turn: { data: { get: (key) => key === "edit-diff" ? published2.value : void 0 } }, seq: 20 });
+	assert.equal(plain(selectAll.changed).length, 5, "at the settling seq the select sees every entry (2 + 3)");
+}
 
 // 加载更早的历史时，框架先把整页事件 match 完，再统一 update（ConversationNodeAssembler.prepend）。
 // 路由表必须在 match 阶段就学会，否则这一页的 PTC 子调用找不到启动它的轮次。
